@@ -1,0 +1,40 @@
+{
+    "Loveland Ski Area": {
+        "output file": "../data/Loveland Ski Area/Loveland Ski Area.dat",
+        "max depth": 21.0,
+        "url": {
+            "link": "https://cams.skiloveland.com/snowcam/snowcam.jpg?time=",
+            "add_time": true
+        },
+        "rotation": -1,
+        "plot SWE": true,
+        "st_id": "CALVP",
+        "roi": {
+            "xmin": 500,
+            "ymin": 175,
+            "xmax": 600,
+            "ymax": 540
+        },
+        "draw depth lines": false,
+        "dominant color": -1,
+        "image path": "../data/Loveland Ski Area/Loveland Ski Area.jpg"
+    },
+    "Arapahoe Basin": {
+        "output file": "../data/Arapahoe Basin/Arapahoe Basin.dat",
+        "max depth": 18.0,
+        "url": {
+            "link": "https://watch.hdrelay.io/api/public/poster/cam_arapahoe_basin_snow_stake_camera_1790623452872?t=",
+            "add_time": true
+        },
+        "rotation": 0,
+        "roi": {
+            "xmin": 690,
+            "ymin": 150,
+            "xmax": 745,
+            "ymax": 517
+        },
+        "draw depth lines": true,
+        "dominant color": -1,
+        "image path": "../data/Arapahoe Basin/Arapahoe Basin.jpg"
+    }
+}

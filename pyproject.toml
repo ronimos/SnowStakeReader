@@ -1,0 +1,18 @@
+[project]
+name = "snow-stake-reader"
+version = "0.1.0"
+requires-python = ">=3.9"
+dependencies = [
+    "opencv-python-headless",
+    "requests",
+    "numpy>=2",
+    "pandas>=2.3.3",
+    "plotly>=7.1.0",
+    "dotenv>=0.9.9",
+    "sqlalchemy>=2.0.54",
+    "sshtunnel>=0.5.1",
+    "pymysql>=1.2.3",
+]
+
+[tool.uv]
+dev-dependencies = []

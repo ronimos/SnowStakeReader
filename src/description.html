@@ -1,0 +1,12 @@
+<h2 style="color:white;font-family:Arial">Description:</h2>
+
+<p style="color:white;font-family:Arial">This webpage provides real-time snowfall data from the <i>{location}</i> snow stake, updated every 15 minutes. It features four charts tracking snowfall over varying timeframes: 24 hours, 48 hours, 72 hours, and 7 days.</p>
+
+<ul>
+  <li style="color:white;font-family:Arial"><b>24, 48, and 72-Hour Charts:</b> Display snow stake readings and accumulated snowfall for each respective timeframe.</li>
+  <li style="color:white;font-family:Arial"><b>7-Day Chart:</b> Shows cumulative snowfall along with the 7-day Snow Water Equivalent (SWE) from the nearest weather station, when available.</li>
+</ul>
+
+<h3 style="color:white;font-family:Arial">Methodology:</h3>
+<p style="color:white;font-family:Arial">Snow depth is measured by analyzing images of the snow stake and identifying the point at which it disappears behind accumulated snow. This depth is then compared to the known height and dimensions of the stake.</p>
+<p style="color:white;font-family:Arial">Accumulated snowfall values are determined by summing changes in snow stake readings. To minimize noise, a rolling median filter is applied to every three consecutive readings, with adjustments made to account for snow settlement. Note: This method may slightly overestimate snowfall, with a potential delay in accumulation calculations of approximately 30 minutes.</p>

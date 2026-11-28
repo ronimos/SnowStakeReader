@@ -1,0 +1,19 @@
+# Environment
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets and personal data
+.env
+src/.env
+src/contacts.json
+
+# Runtime data (images, reading history), logs and temp files
+data/
+log/
+*.tmp
+
+# Local-only: file backups, and retired code (contains hardcoded
+# credentials and phone numbers)
+backups/
+archive/
