@@ -29,6 +29,9 @@ camera URL ──► data/<cam>/<cam>.jpg ──► read depth in ROI ──► 
    - Skip the camera if its image is older than `max image age` (60 minutes
      by default). This keeps a camera whose download is failing from
      recording the same old image as new readings.
+   - If the camera has a `registration` block, line the image up with the
+     camera's reference image first, so the ROI stays on the stake when the
+     camera pans, tilts or zooms (see [Camera movement](#camera-movement)).
    - Convert the image to grayscale, rotate it, blur it and apply an adaptive
      threshold. Crop it to the camera's ROI.
    - Find the snow line: the lowest dark row in the ROI.
@@ -132,7 +135,10 @@ grep -E "WARNING|ERROR" log/image_download.log log/image_read.log | tail -20
 | `image is N h old ... skipping` | The camera's download is failing | Check `image_download.log`. If you see repeated `HTTP 404`, the camera URL has changed: find the new one on the resort's webcam page |
 | `Rejected image ... looks incomplete` | Truncated download, or the camera is serving a placeholder image | Usually clears up on the next run. If it persists, check the image and the ROI |
 | `ROI ... is outside the image` | The camera resolution changed | Recalibrate (see below) |
-| `No snow line found` | The ROI doesn't contain the stake (the camera moved) or the image is blank | Recalibrate |
+| `No snow line found` | The ROI doesn't contain the stake (the camera moved) or the image is blank | Add a `registration` block, or recalibrate |
+| `can't align the frame ... reusing the alignment` | Night, fog or snow on the lens; the last good alignment is used | Nothing, if it clears up. If it persists in clear daylight, run `src/calibrate.py` |
+| `can't align the frame ... skipping this reading` | No good alignment for `max fallback age` hours, or the camera moved so far the ROI is out of view | Run `src/calibrate.py` on a daytime image. If the scene changed, save a new reference |
+| `camera moved; the ROI shifted N px` | Someone moved or bumped the camera. Readings follow it automatically | Check `calibration_check.png` once |
 | Readings are off by a constant amount | `roi.ymax` isn't at the stake's 0 mark | Recalibrate |
 | `SWE load ... failed` | The weather DB is unreachable | The page falls back to stake height; check the DB, or set up the SSH tunnel variables |
 | `Failed to send message` | Gmail login or network problem (for example, the app password was revoked) | Check `SMS_APP_PW`, then test with `src/sms_util.py` |
@@ -161,6 +167,7 @@ A dict keyed by camera name. The name is also used as the folder under
 | `plot SWE` | bool | plot | Use DB SWE in the 7-day plot. Needs `st_id`. Without it, a warning is logged and stake height is plotted |
 | `st_id` | str | plot | Station id (`staname`) in `obsHydro` for SWE |
 | `max image age` | int | read | Minutes before an image counts as stale and the camera is skipped. Default 60. Raise it for cameras that update less often |
+| `registration` | dict | read, plot | Optional. Align each image to a reference frame before reading it; see [Camera movement](#camera-movement) |
 
 Write the flags (`add_time`, `update_by_date`, `draw depth lines`,
 `plot SWE`) as JSON `true`/`false`. The strings `"true"`/`"false"`,
@@ -182,11 +189,73 @@ changes):
    `-c "<camera>"`), and check on the HTML page that
    the green 1-inch lines match the marks on the stake.
 
+### Camera movement
+
+A camera that moves (pan, tilt, zoom) shifts the stake out of a fixed ROI.
+For a camera with a `registration` block, `src/registration.py` finds the
+camera's movement since a saved reference frame and warps each new image
+back into the reference's position, so `roi`, `rotation` and `max depth`
+(all calibrated on the reference) stay valid.
+
+```json
+"registration": {
+    "reference image": "references/Loveland Ski Area.jpg",
+    "anchor": {"xmin": 270, "ymin": 40, "xmax": 650, "ymax": 470},
+    "min inliers": 25,
+    "max scale change": 0.5,
+    "max rotation": 10,
+    "max fallback age": 24
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `reference image` | required | Frame the ROI was calibrated on, relative to `src/`. Kept in `src/references/` (tracked in git, unlike `data/`) |
+| `anchor` | required | Box in the reference image (pixels) that never changes: the sign or board *above* the snow, without trees or sky. Features are matched only inside it |
+| `min inliers` | 25 | Feature matches that must agree on the movement |
+| `max scale change` | 0.5 | Reject zoom outside 1 ± this |
+| `max rotation` | 10 | Reject rotation beyond this (degrees) |
+| `max fallback age` | 24 | Hours to keep using the last good alignment when a frame can't be aligned |
+
+Each run, SIFT features in the anchor are matched against the new image and
+RANSAC fits a shift + zoom + rotation. The result is used only if enough
+matches agree, zoom and rotation are within limits, and the whole ROI is
+inside the image. Changes under 1.5 px are ignored so readings don't
+jitter. The last good alignment is saved in `data/<camera>/registration.json`.
+
+If an image can't be aligned (night, fog, snow on the lens), the last good
+alignment is reused and a `WARNING` is logged. If there's none, or it's older
+than `max fallback age`, the reading is skipped (`WARNING`, like a stale
+image), so a bad alignment never records a wrong depth. A move of more than
+20 px between alignments is logged as `camera moved`. Each run logs an
+`aligned:` line with the stake's offset from the reference, zoom, rotation
+and number of matches. With `draw depth lines`, the scale on the page is
+drawn where the ROI actually is in the current image.
+
+Check how the current image lines up with the reference (changes nothing;
+writes `data/<camera>/calibration_check.png` with the ROI in red, the
+1-inch scale in green and the anchor in blue):
+
+```bash
+uv run python src/calibrate.py -c "Loveland Ski Area" [--image PATH]
+```
+
+To start over from a new reference (for example after the stake is moved,
+or the scene changes so much that alignment fails): pick a clear daytime
+frame, recalibrate `roi` and `anchor` on it as described above, then
+
+```bash
+uv run python src/calibrate.py -c "Loveland Ski Area" --save-reference [--image PATH] [--force]
+```
+
+This copies the frame to the `reference image` path and clears the saved
+alignment.
+
 ### Current cameras
 
 | Camera | Image source | Calibration |
 |---|---|---|
-| Loveland Ski Area | `cams.skiloveland.com/snowcam/snowcam.jpg` | ROI x 500–600, y 175–540 = 21 in, rotation −1° |
+| Loveland Ski Area | `cams.skiloveland.com/snowcam/snowcam.jpg` | 800×600. Each number marks the middle of its 2-inch band (21 in = top of the "20" band, 19 in = the 20/18 edge, 6 in = middle of the "6" band, about 17.35 px/in). ROI x 525–620, y 172 (21 in) to 537 (0 in, under the snow), rotation 0.75° (the stake leans 0.75° clockwise), in the coordinates of the reference frame `src/references/Loveland Ski Area.jpg` (2026-12-03 09:25). In raw image rows the marks are 21 in at y 175, 19 in at 209, 6 in at 435. Recalibrated 2026-12-03, with registration on |
 | Arapahoe Basin | Public latest-snapshot image (`watch.hdrelay.io/api/public/poster/<cam>`) from the "Snow Stake Time Lapse" player on arapahoebasin.com/mountain-cams. Updates about every 5 min | 1280×720. Dark ruler marked 5–18 in, about 20.4 px/in. ROI x 690–745, y 150 (18 in) to 517 (0 in). Recalibrated 2026-11-28 for the new stake. Unconfirmed: whether each number labels the line above it (assumed here) or below it. If readings are 1 in low compared with the resort's reports, use y 170–537 |
 
 ### `src/contacts.json`
@@ -231,6 +300,9 @@ local time and records when the image was *read*, not when it was taken.
 run_snow_stakes.sh            cron entry point
 src/image_download.py         step 1: download images
 src/read_plot_snowstakes.py   steps 2-5: read, plot, notify
+src/registration.py           aligns moved/zoomed camera images to a reference
+src/calibrate.py              checks the alignment, saves reference frames
+src/references/               reference frames for registration
 src/common.py                 shared paths, config parsing, atomic writes, logging
 src/sms_util.py               Gmail → SMS sender
 src/cameras.json              camera config (active)
@@ -257,7 +329,9 @@ retired `cameras1.json`, stray images and the 2024 `outputs/`.
 - The SSH-tunnel fallback is fixed in code but untested, because no `ssh_*`
   variables are set in `.env`.
 - If the camera's resolution or position changes, the ROI has to be
-  recalibrated by hand.
+  recalibrated by hand, unless the camera has a `registration` block.
+  Registration models shift, zoom and rotation, which covers small pan and
+  tilt moves; a large change of viewing angle needs a new reference.
 
 ## Change history
 

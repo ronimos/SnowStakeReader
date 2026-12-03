@@ -6,7 +6,10 @@ For every camera in ``cameras.json`` that has a folder under ``data/``:
 0. Skip the camera (log a WARNING) if its image is older than
    ``max image age`` minutes (default 60), i.e. the download is failing.
 1. Read the snow depth (HNS) from the latest downloaded image by finding the
-   snow/stake transition inside the camera's region of interest (ROI).
+   snow/stake transition inside the camera's region of interest (ROI). If
+   the camera has a ``registration`` block, the image is first aligned to
+   the camera's reference frame (see ``registration.py``); if that isn't
+   possible the reading is skipped with a WARNING.
 2. Append the reading to the camera's ``.dat`` CSV history file (the full
    history is kept as an archive).
 3. Take the last ``PROCESS_WINDOW_HOURS`` of readings, smooth them
@@ -53,6 +56,7 @@ from sshtunnel import SSHTunnelForwarder
 
 from common import (DATA_DIR, SRC_DIR, as_bool, atomic_write_text,
                     setup_logging, src_path)
+from registration import RegistrationError, align_frame, rotated_to_frame
 from sms_util import sms
 
 warnings.simplefilter(action='ignore', category=FutureWarning)
@@ -118,7 +122,7 @@ def _clean_depths(depths, source_path):
     return depths
 
 
-def get_snow_depth_from_image(cam, **params):
+def get_snow_depth_from_image(cam, image=None, **params):
     """
     Read the snow depth from the camera's latest image and append it to the
     camera's history file.
@@ -137,6 +141,9 @@ def get_snow_depth_from_image(cam, **params):
     ----------
     cam : str
         Camera/location name (key in ``cameras.json``), used in messages.
+    image : numpy.ndarray, optional
+        BGR image to read instead of ``image path``, e.g. a frame already
+        aligned to the camera's reference (see ``registration.py``).
     **params
         The camera's entry from ``cameras.json``. Keys used here:
         ``image path``, ``output file`` (both relative to ``src/``),
@@ -161,7 +168,7 @@ def get_snow_depth_from_image(cam, **params):
     so an image that stopped updating isn't recorded again.
     """
     image_path = src_path(params['image path'])
-    img = cv2.imread(image_path)
+    img = cv2.imread(image_path) if image is None else image
     if img is None:
         raise ValueError(f"{cam}: cannot read image {image_path!r}")
 
@@ -358,19 +365,34 @@ def _swe_figure(location, st_id):
     return px.line(swe['acc SWE'])
 
 
-def _draw_depth_lines(img, roi, max_depth):
-    """Draw a green 1-inch scale over the ROI (for checking calibration)."""
+def _draw_depth_lines(img, roi, max_depth, to_image=None):
+    """
+    Draw a green 1-inch scale over the ROI (for checking calibration).
+
+    ``to_image`` maps (N, 2) ROI coordinates to ``img`` pixels; use it when
+    the camera has moved and ``img`` is the raw (unaligned) frame. Without
+    it the ROI coordinates are drawn as they are.
+    """
     xmin, xmax = roi['xmin'], roi['xmax']
     heights = np.linspace(roi['ymax'], roi['ymin'], int(max_depth + 1))
-    for inch, y in enumerate(heights.astype(int)):
-        img = cv2.line(img, (xmin, y), (xmax, y), (0, 255, 0), 2)
-        img = cv2.putText(img, f"{inch}.0", (xmax + 10, y),
+    for inch, y in enumerate(heights):
+        left, right, label = [(xmin, y), (xmax, y), (xmax + 10, y)]
+        if to_image is not None:
+            left, right, label = to_image([left, right, label])
+        img = cv2.line(img, _px(left), _px(right), (0, 255, 0), 2)
+        img = cv2.putText(img, f"{inch}.0", _px(label),
                           cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1,
                           cv2.LINE_AA)
     return img
 
 
-def plot_snowfall(location, df, img, output_path, *time_frames, **kwargs):
+def _px(point):
+    """Round a point to integer pixel coordinates for cv2 drawing."""
+    return int(round(point[0])), int(round(point[1]))
+
+
+def plot_snowfall(location, df, img, output_path, *time_frames,
+                  alignment=None, **kwargs):
     """
     Write ``<output_path>/<location>.html`` with the stake image and plots.
 
@@ -394,6 +416,9 @@ def plot_snowfall(location, df, img, output_path, *time_frames, **kwargs):
         Directory to write the HTML file to.
     *time_frames : int
         Look-back windows in hours, measured from the last reading.
+    alignment : registration.Alignment, optional
+        How ``img`` maps to the camera's reference, so depth lines are drawn
+        where the ROI actually is in ``img``.
     **kwargs
         The camera's ``cameras.json`` entry. Keys used:
 
@@ -410,7 +435,13 @@ def plot_snowfall(location, df, img, output_path, *time_frames, **kwargs):
         df = df[~df.index.duplicated(keep='last')].sort_index()
 
     if as_bool(kwargs.get("draw depth lines", False)):
-        img = _draw_depth_lines(img, kwargs["roi"], kwargs["max depth"])
+        to_image = None
+        if alignment is not None:
+            def to_image(points):
+                return rotated_to_frame(points, alignment,
+                                        kwargs.get("rotation", 0))
+        img = _draw_depth_lines(img, kwargs["roi"], kwargs["max depth"],
+                                to_image)
 
     swe_frame = None
     if as_bool(kwargs.get("plot SWE", False)):
@@ -565,7 +596,9 @@ def process_camera(cam, param, target):
     Read, smooth, accumulate, plot and notify for one camera.
 
     Returns False (and records nothing) if the camera's image is older than
-    its ``max image age``, True otherwise. Raises on any other failure.
+    its ``max image age``, or if the camera has a ``registration`` block and
+    the image can't be aligned to its reference (see ``registration.py``).
+    Returns True otherwise. Raises on any other failure.
     """
     image_path = src_path(param["image path"])
     max_age = param.get("max image age", DEFAULT_MAX_IMAGE_AGE_MIN)
@@ -576,8 +609,22 @@ def process_camera(cam, param, target):
             f"skipping. Check log/image_download.log for download errors.")
         return False
 
+    img = cv2.imread(image_path)
+    if img is None:
+        raise ValueError(f"{cam}: cannot read image {image_path!r}")
+    # If the camera can move, line the frame up with its reference first so
+    # the ROI is on the stake.
+    alignment = None
+    frame = img
+    if param.get("registration"):
+        try:
+            frame, alignment = align_frame(cam, img, param)
+        except RegistrationError as e:
+            logging.warning(f"{cam}: {e}; skipping this reading.")
+            return False
+
     # Append the new reading; the full history comes back
-    reading = get_snow_depth_from_image(cam, **param)
+    reading = get_snow_depth_from_image(cam, image=frame, **param)
     # Only the recent window is needed for the plots
     reading.index = pd.to_datetime(reading.index)
     window_start = reading.index[-1] - datetime.timedelta(
@@ -592,8 +639,8 @@ def process_camera(cam, param, target):
     # (decreases are settlement or melt and are ignored)
     dhs = np.maximum(0, reading["HNS"] - reading["HNS"].shift(1))
     reading["acc snow"] = np.cumsum(dhs).fillna(0)
-    img = cv2.imread(image_path)
-    plot_snowfall(cam, reading, img, target, *TIME_FRAMES, **param)
+    plot_snowfall(cam, reading, img, target, *TIME_FRAMES,
+                  alignment=alignment, **param)
     send_notifications(reading, cam)
     return True
 

@@ -6,18 +6,31 @@
             "link": "https://cams.skiloveland.com/snowcam/snowcam.jpg?time=",
             "add_time": true
         },
-        "rotation": -1,
+        "rotation": 0.75,
         "plot SWE": true,
         "st_id": "CALVP",
         "roi": {
-            "xmin": 500,
-            "ymin": 175,
-            "xmax": 600,
-            "ymax": 540
+            "xmin": 525,
+            "ymin": 172,
+            "xmax": 620,
+            "ymax": 537
         },
         "draw depth lines": false,
         "dominant color": -1,
-        "image path": "../data/Loveland Ski Area/Loveland Ski Area.jpg"
+        "image path": "../data/Loveland Ski Area/Loveland Ski Area.jpg",
+        "registration": {
+            "reference image": "references/Loveland Ski Area.jpg",
+            "anchor": {
+                "xmin": 300,
+                "ymin": 45,
+                "xmax": 670,
+                "ymax": 440
+            },
+            "min inliers": 25,
+            "max scale change": 0.5,
+            "max rotation": 10,
+            "max fallback age": 24
+        }
     },
     "Arapahoe Basin": {
         "output file": "../data/Arapahoe Basin/Arapahoe Basin.dat",
