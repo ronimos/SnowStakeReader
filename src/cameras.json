@@ -48,6 +48,19 @@
         },
         "draw depth lines": true,
         "dominant color": -1,
-        "image path": "../data/Arapahoe Basin/Arapahoe Basin.jpg"
+        "image path": "../data/Arapahoe Basin/Arapahoe Basin.jpg",
+        "registration": {
+            "reference image": "references/Arapahoe Basin.jpg",
+            "anchor": {
+                "xmin": 380,
+                "ymin": 0,
+                "xmax": 900,
+                "ymax": 720
+            },
+            "min inliers": 25,
+            "max scale change": 0.5,
+            "max rotation": 10,
+            "max fallback age": 24
+        }
     }
 }
